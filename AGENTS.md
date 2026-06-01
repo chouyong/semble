@@ -13,9 +13,12 @@
 
 源码语言：**纯 Python**，包管理器 `uv`，linter `ruff`，类型检查 `mypy`。
 
-**git 远端**：
-- 上游源 / `origin`：`https://github.com/MinishLab/semble`
-- 本地无 fork，直接克隆源（与 semgrep 仓库的 fork 模式不同）。如要贡献回上游，先在 GitHub 上 fork，再加为 `origin`、把当前的 `origin` 改名为 `upstream`。
+**git 远端**（标准 fork 工作流）：
+- `origin` → `https://github.com/chouyong/semble`（个人 fork，日常 push 走这里）
+- `upstream` → `https://github.com/MinishLab/semble`（上游源）
+
+同步上游：`git fetch upstream && git merge upstream/main`（用 merge 而非 rebase，避免改写已发布的公共历史）。
+fork 的 main 比上游领先一个 docs commit（本仓库根的 AGENTS.md / CLAUDE.md / .gitignore），GitHub 网页上的 "Sync fork" 按钮会保留它。详见 §9 改造历程。
 
 ## 2. 仓库结构
 
@@ -104,20 +107,86 @@ MCP server 同等效果用 `--include-text-files`（详见下文 §7）。
 
 ## 7. 跟其它本机 MCP server 的关系
 
-本机 Claude Code 用户级配置已登记三个 MCP server，分工互补：
+本机 Claude Code 用户级配置同时登记了 codegraph MCP，与本项目的 semble MCP 分工互补：
 
 | MCP | 解决问题 | 选择标准 |
 |---|---|---|
 | **codegraph** | "X 在哪 / 谁调 X / X 的调用链 / 改 X 影响哪" | 知道符号名、要结构精度 |
 | **semble**（本项目） | "认证怎么实现的 / save 函数在哪" | 不知道符号名、自然语言 |
-| **semgrep** | "这段代码有没有 SQL 注入" | 安全 / 合规扫描 |
 
-工作流：不知道符号名 → semble；知道符号名 → codegraph；要精确字符串 → grep；安全审 → semgrep。
-
-semgrep MCP 是另一个项目（`D:\knowledgeBase\semgrep`），运行在 Docker 容器里，跟本仓库**无任何代码或依赖关系**，只是分工互补。它的部署细节见 `D:\knowledgeBase\semgrep\AGENTS.md`，不要混淆到本仓库。
+工作流：不知道符号名 → semble；知道符号名 → codegraph；要精确字符串 → grep。
 
 ## 8. 易混淆点
 
-- **semble**（本仓库）：代码搜索库，纯 Python
-- **semgrep**：第三方静态分析工具（位于 `D:\knowledgeBase\semgrep\`），跟本仓库同名相近但**完全是两个东西**
 - **`--content all`** vs **`--include-text-files`**：前者是 CLI 子命令参数，后者是 MCP server 进程参数，**不互通**
+
+## 9. 2026-06-01 fork 改造历程（一次性变更，留档备忘）
+
+这天把本机 `D:\knowledgeBase\semble` 从"直 clone 源"模式切到"标准 fork 工作流"，并把首版 AGENTS.md/CLAUDE.md/.gitignore 推到 fork。流程留档以便日后做类似改造时参考。
+
+### 9.1 改造前后状态
+
+| 项 | 改造前 | 改造后 |
+|---|---|---|
+| `origin` | `MinishLab/semble`（源） | `chouyong/semble`（fork） |
+| `upstream` | 不存在 | `MinishLab/semble`（源） |
+| 本地 main | `2fe3b53`（落后源 3 个 commit） | `cefa7a9`（领先源 1 个 docs commit） |
+| AGENTS.md/CLAUDE.md | 不存在 | 已提交并 push 到 fork main |
+
+### 9.2 实际执行的命令（按顺序）
+
+```bash
+# 1. Remote 改造：origin → upstream，新 origin 指向 fork
+git remote rename origin upstream
+git remote add origin https://github.com/chouyong/semble.git
+
+# 2. 三方 main 同步到上游最新（先 fast-forward 本地，再 push 到 fork）
+git fetch upstream
+git checkout main
+git merge --ff-only upstream/main          # 2fe3b53 → ea3c918，3 个 commit
+git push origin main                       # 注：此时 fork 已被 GitHub Sync fork 自动同步过去，输出 "Everything up-to-date"
+
+# 3. 在干净的临时分支上提交首版文档与 ignore 规则
+git checkout -b chouyong/add-agents-md
+# （编辑 .gitignore 追加 .claude/ .codegraph/ .meta-kim/ 三行）
+# （新建 AGENTS.md、CLAUDE.md）
+git add AGENTS.md CLAUDE.md .gitignore
+git commit -m "docs: add AGENTS.md and CLAUDE.md for AI agent collaboration"
+git push -u origin chouyong/add-agents-md  # commit aa35526
+
+# 4. 把这个 commit 合到 fork main：rebase 到最新 main，然后 fast-forward push
+git rebase main                            # aa35526 → cefa7a9
+git push origin chouyong/add-agents-md:main  # ea3c918..cefa7a9 main
+
+# 5. 同步本地 main，清理临时分支
+git checkout main
+git merge --ff-only origin/main            # ea3c918 → cefa7a9
+git push origin --delete chouyong/add-agents-md  # 第二次执行才真删（首次被并列输出掩盖）
+git update-ref -d refs/remotes/origin/chouyong/add-agents-md  # 清理 stale ref
+git branch -D chouyong/add-agents-md
+```
+
+### 9.3 几个踩坑点
+
+- **fork 自动同步**：你 fork 上配了 GitHub 的 "Sync fork"（或类似 Action），所以本地 `merge --ff-only upstream/main` 后再 `git push origin main` 输出 `Everything up-to-date` —— fork 已经在 GitHub 那边被自动推到 ea3c918。**不影响**后续多 commit 的推送，但 GitHub Sync fork 在分叉时会拒绝覆盖，你那个 docs commit 是安全的。
+- **`git push --delete` 与 `merge --ff-only` 混在一行 `&&` 里时，前者失败可能被后者输出掩盖**。这次第一次"`git checkout main && git merge --ff-only origin/main && git branch -d X && git push origin --delete X`" 报 exit code 1，但 fast-forward 的输出在前，导致看上去全成功了，实际 GitHub 上分支没删掉。必须 `git ls-remote origin <branch>` 验证才知道。
+- **rebase 之后再 `git branch -d`** 会被 git 拒绝，因为本地分支的远端跟踪 ref 还指向 rebase 前的旧 commit（`aa35526`），git 觉得"未合并到 origin"。已合到 main 的话直接 `-D` 强删是安全的。
+
+### 9.4 ignore 规则（已生效在 fork main）
+
+`.gitignore` 末尾追加：
+```gitignore
+# Local agent tooling state (per-machine, not shared)
+.claude/
+.codegraph/
+.meta-kim/
+```
+
+这三个目录都是本机 AI 工具的私有状态（Claude Code 配置、CodeGraph 索引数据库、Meta-Kim 工具状态），不该入库。
+
+### 9.5 后续协作建议
+
+- **从上游同步**：用 `git merge upstream/main`（**不要** `rebase`，因为 fork main 已是公共历史，rebase 会改写）。GitHub 网页 "Sync fork" 按钮也行，遇到分叉它会拒绝硬覆盖。
+- **本地改动 push**：直接 `git push origin main`。
+- **回贡献给上游**：开新分支 `chouyong/<topic>`，commit 后到 GitHub 提 PR。但 §3 的 CONTRIBUTING 纪律仍然适用 —— **必须先有 issue**。
+- **关闭 fork-sync Action**（如有装）：去 https://github.com/chouyong/semble/settings/actions 检查，确认没有强制覆盖 main 的 Action，否则 docs commit 会被冲掉。GitHub 自带的 "Sync fork" 按钮在分叉时会拒绝，不需关闭。
